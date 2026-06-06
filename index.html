@@ -151,42 +151,6 @@
     box-shadow: 0 0 18px #00ffc830;
   }
 
-  /* ── Mic toggle ── */
-  .mic-btn {
-    margin-top: 14px;
-    background: transparent;
-    border: 1px solid #00ffc820;
-    color: #aaeedd;
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 11px; font-weight: 500; letter-spacing: 0.18em;
-    text-transform: uppercase;
-    padding: 8px 14px; cursor: pointer;
-    transition: all 0.25s ease;
-    text-align: right; min-width: 132px;
-    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-  }
-  .mic-btn:hover { border-color: #00ffc880; color: #ccffee; background: #00ffc808; }
-  .mic-btn .mic-dot {
-    width: 6px; height: 6px; border-radius: 50%;
-    background: #00ffc830;
-    transition: background 0.15s, box-shadow 0.15s;
-  }
-  .mic-btn.active {
-    border-color: #00ffc8;
-    color: #00ffc8;
-    background: #00ffc818;
-    box-shadow: 0 0 18px #00ffc830;
-  }
-  .mic-btn.active .mic-dot {
-    background: #00ffc8;
-    box-shadow: 0 0 10px #00ffc8;
-  }
-  .mic-btn.denied {
-    border-color: #ff558040;
-    color: #ff7090;
-    background: transparent;
-  }
-  .mic-btn.denied .mic-dot { background: #ff5580; }
 
   @keyframes fadeInUp {
     from { opacity: 0; transform: translate(-50%, -45%); }
@@ -239,11 +203,6 @@
       <button class="shape-btn" data-shape="torus">Torus knot</button>
       <button class="shape-btn" data-shape="lissajous">Lissajous</button>
       <button class="shape-btn" data-shape="rose">Rose</button>
-
-      <button class="mic-btn" id="mic-btn">
-        <span class="mic-dot"></span>
-        <span class="mic-label">Mic off</span>
-      </button>
     </div>
 
     <div class="side-label-left"><span class="num">N&ordm; 002</span></div>
@@ -494,62 +453,45 @@
     }
 
     /* ─── Microphone-driven path perturbation ──────────────────────────── */
-    // Each spine point reads a smoothed FFT bin and displaces away from its
-    // base position; different bins per spine index per noodle, so bass and
-    // treble end up shaking different parts of different strands.
-    const AUDIO_BAR_COUNT  = 32;
-    const AUDIO_PERTURB    = 0.4;   // peak world-unit displacement
-    const AUDIO_NOISE_FLOOR= 0.08;  // suppress mic hiss
-    let audioCtx     = null;
-    let analyser     = null;
-    let freqData     = null;
-    let audioStream  = null;
-    let audioActive  = false;
-    const audioBars  = new Float32Array(AUDIO_BAR_COUNT);
+    // Each strand reads one smoothed FFT bin and bends along its length via
+    // a low-frequency sinusoid scaled by that bin's amplitude. Bass shakes
+    // some strands, treble shakes others. Mic is requested on load — if the
+    // user denies (or there's no mic), the perturbation just stays at zero
+    // and everything else still works.
+    const AUDIO_BAR_COUNT   = 32;
+    const AUDIO_PERTURB     = 0.4;   // peak world-unit displacement
+    const AUDIO_NOISE_FLOOR = 0.08;  // suppress mic hiss
+    let analyser    = null;
+    let freqData    = null;
+    let audioActive = false;
+    const audioBars = new Float32Array(AUDIO_BAR_COUNT);
 
-    const micBtn   = document.getElementById('mic-btn');
-    const micLabel = micBtn.querySelector('.mic-label');
-
-    async function startMic() {
+    (async function initMic() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        console.warn('No mediaDevices API in this browser');
+        return;
+      }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        if (audioCtx.state === 'suspended') await audioCtx.resume();
-        const src = audioCtx.createMediaStreamSource(stream);
-        analyser = audioCtx.createAnalyser();
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        if (ctx.state === 'suspended') {
+          // Some browsers gate AudioContext on a user gesture. Resume on the
+          // first interaction so the analyser starts feeding the visualiser.
+          const resume = () => { ctx.resume().catch(() => {}); };
+          window.addEventListener('pointerdown', resume, { once: true });
+          window.addEventListener('keydown', resume, { once: true });
+        }
+        const src = ctx.createMediaStreamSource(stream);
+        analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
         analyser.smoothingTimeConstant = 0.55;
         src.connect(analyser);
         freqData    = new Uint8Array(analyser.frequencyBinCount);
-        audioStream = stream;
         audioActive = true;
-        micBtn.classList.add('active');
-        micBtn.classList.remove('denied');
-        micLabel.textContent = 'Mic on';
       } catch (e) {
-        console.warn('Mic access failed', e);
-        micBtn.classList.add('denied');
-        micLabel.textContent = 'Mic denied';
+        console.warn('Mic access denied or unavailable', e);
       }
-    }
-
-    function stopMic() {
-      if (audioStream) {
-        audioStream.getTracks().forEach(t => t.stop());
-        audioStream = null;
-      }
-      if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
-      analyser = null; freqData = null;
-      audioActive = false;
-      audioBars.fill(0);
-      micBtn.classList.remove('active');
-      micLabel.textContent = 'Mic off';
-    }
-
-    micBtn.addEventListener('click', () => {
-      if (audioActive) stopMic();
-      else startMic();
-    });
+    })();
 
     // Per-noodle params: [speed, phase, lengthScale, mouseSensitivity]
     const noodleData = new Float32Array(N * 4);
