@@ -151,6 +151,43 @@
     box-shadow: 0 0 18px #00ffc830;
   }
 
+  /* ── Mic toggle ── */
+  .mic-btn {
+    margin-top: 14px;
+    background: transparent;
+    border: 1px solid #00ffc820;
+    color: #aaeedd;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 11px; font-weight: 500; letter-spacing: 0.18em;
+    text-transform: uppercase;
+    padding: 8px 14px; cursor: pointer;
+    transition: all 0.25s ease;
+    text-align: right; min-width: 132px;
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  }
+  .mic-btn:hover { border-color: #00ffc880; color: #ccffee; background: #00ffc808; }
+  .mic-btn .mic-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: #00ffc830;
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .mic-btn.active {
+    border-color: #00ffc8;
+    color: #00ffc8;
+    background: #00ffc818;
+    box-shadow: 0 0 18px #00ffc830;
+  }
+  .mic-btn.active .mic-dot {
+    background: #00ffc8;
+    box-shadow: 0 0 10px #00ffc8;
+  }
+  .mic-btn.denied {
+    border-color: #ff558040;
+    color: #ff7090;
+    background: transparent;
+  }
+  .mic-btn.denied .mic-dot { background: #ff5580; }
+
   @keyframes fadeInUp {
     from { opacity: 0; transform: translate(-50%, -45%); }
     to { opacity: 1; transform: translate(-50%, -50%); }
@@ -202,6 +239,11 @@
       <button class="shape-btn" data-shape="torus">Torus knot</button>
       <button class="shape-btn" data-shape="lissajous">Lissajous</button>
       <button class="shape-btn" data-shape="rose">Rose</button>
+
+      <button class="mic-btn" id="mic-btn">
+        <span class="mic-dot"></span>
+        <span class="mic-label">Mic off</span>
+      </button>
     </div>
 
     <div class="side-label-left"><span class="num">N&ordm; 002</span></div>
@@ -451,6 +493,64 @@
       btn.addEventListener('click', () => setShape(btn.dataset.shape));
     }
 
+    /* ─── Microphone-driven path perturbation ──────────────────────────── */
+    // Each spine point reads a smoothed FFT bin and displaces away from its
+    // base position; different bins per spine index per noodle, so bass and
+    // treble end up shaking different parts of different strands.
+    const AUDIO_BAR_COUNT  = 32;
+    const AUDIO_PERTURB    = 0.4;   // peak world-unit displacement
+    const AUDIO_NOISE_FLOOR= 0.08;  // suppress mic hiss
+    let audioCtx     = null;
+    let analyser     = null;
+    let freqData     = null;
+    let audioStream  = null;
+    let audioActive  = false;
+    const audioBars  = new Float32Array(AUDIO_BAR_COUNT);
+
+    const micBtn   = document.getElementById('mic-btn');
+    const micLabel = micBtn.querySelector('.mic-label');
+
+    async function startMic() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+        const src = audioCtx.createMediaStreamSource(stream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.55;
+        src.connect(analyser);
+        freqData    = new Uint8Array(analyser.frequencyBinCount);
+        audioStream = stream;
+        audioActive = true;
+        micBtn.classList.add('active');
+        micBtn.classList.remove('denied');
+        micLabel.textContent = 'Mic on';
+      } catch (e) {
+        console.warn('Mic access failed', e);
+        micBtn.classList.add('denied');
+        micLabel.textContent = 'Mic denied';
+      }
+    }
+
+    function stopMic() {
+      if (audioStream) {
+        audioStream.getTracks().forEach(t => t.stop());
+        audioStream = null;
+      }
+      if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+      analyser = null; freqData = null;
+      audioActive = false;
+      audioBars.fill(0);
+      micBtn.classList.remove('active');
+      micLabel.textContent = 'Mic off';
+    }
+
+    micBtn.addEventListener('click', () => {
+      if (audioActive) stopMic();
+      else startMic();
+    });
+
     // Per-noodle params: [speed, phase, lengthScale, mouseSensitivity]
     const noodleData = new Float32Array(N * 4);
     for (let i = 0; i < N; i++) {
@@ -630,6 +730,19 @@
       const blendT = shapeBlend * shapeBlend * (3 - 2 * shapeBlend);
       const blending = oldPathSamples !== null;
 
+      // Sample microphone FFT into AUDIO_BAR_COUNT smoothed bins
+      if (audioActive && freqData) {
+        analyser.getByteFrequencyData(freqData);
+        const binsPerBar = Math.max(1, Math.floor(freqData.length / AUDIO_BAR_COUNT));
+        for (let b = 0; b < AUDIO_BAR_COUNT; b++) {
+          let sum = 0;
+          for (let i = 0; i < binsPerBar; i++) sum += freqData[b * binsPerBar + i];
+          let v = sum / (binsPerBar * 255);
+          v = Math.max(0, v - AUDIO_NOISE_FLOOR);
+          audioBars[b] += (v - audioBars[b]) * Math.min(dt * 18, 1);
+        }
+      }
+
       // Mouse world position via ray-plane intersection
       _mouseNdc.set(mouseNdcX, mouseNdcY);
       _ray.setFromCamera(_mouseNdc, camera);
@@ -747,6 +860,23 @@
             by = oy + (by - oy) * blendT;
             bz = oz + (bz - oz) * blendT;
           }
+
+          // Microphone-driven perturbation. One FFT bin per strand (not per
+          // spine point) — adjacent points reading neighbouring bins is what
+          // produced the jagged spikes. With one bin per strand the
+          // displacement varies along the spine via a single low-frequency
+          // sinusoid: a smooth ~one-cycle bend that breathes with the audio.
+          if (audioActive) {
+            const barIdx = Math.floor(n * 0.4) % AUDIO_BAR_COUNT;
+            const amp = audioBars[barIdx] * AUDIO_PERTURB;
+            if (amp > 0) {
+              const ang = (s / params.tubeSegments) * Math.PI * 2 + n * 1.3 + elapsed * 2;
+              bx += Math.cos(ang) * amp;
+              by += Math.sin(ang) * amp;
+              bz += Math.sin(ang * 0.5) * amp * 0.5;
+            }
+          }
+
           const x = bx + ofX;
           const y = by + ofY;
           const z = bz + ofZ;
