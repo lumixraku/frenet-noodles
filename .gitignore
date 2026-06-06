@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Node (if you ever bundle this)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnp.*
+
+# Build output
+dist/
+build/
+
+# Local references — original sources downloaded from omma.build,
+# kept locally for reverse-engineering only. Not part of this repo.
+omma_original.html
+omma_srcdoc.json
