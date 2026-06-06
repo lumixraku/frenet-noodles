@@ -452,15 +452,14 @@
       btn.addEventListener('click', () => setShape(btn.dataset.shape));
     }
 
-    /* ─── Microphone-driven gentle outward nudge ───────────────────────── */
-    // Mic is requested immediately on load. Audio level is fed into the same
-    // force pipeline as the mouse — an outward push from origin scaled by
-    // RMS + a per-strand bin. AUDIO_NUDGE is intentionally far smaller than
-    // params.mouseForce so talking drifts the swarm outward by a few units,
-    // never the dramatic carve-out the cursor produces.
-    const AUDIO_BAR_COUNT   = 32;
-    const AUDIO_NUDGE       = 40;    // peak outward force (vs mouseForce=140)
-    const AUDIO_NOISE_FLOOR = 0.04;  // subtract from each bin to kill hiss
+    /* ─── Microphone-driven flow-speed boost ───────────────────────────── */
+    // Mic is requested immediately on load. Audio level scales how fast
+    // every strand slides along its path: silent = 1×, talking = up to a
+    // few × faster. Geometry of the paths is unchanged — only the visible
+    // window's velocity along them.
+    const AUDIO_BAR_COUNT    = 32;
+    const AUDIO_SPEED_GAIN   = 10;    // peak ~3× faster on normal speech
+    const AUDIO_NOISE_FLOOR  = 0.04;  // subtract from each bin to kill hiss
     let audioCtx    = null;
     let analyser    = null;
     let freqData    = null;
@@ -489,15 +488,17 @@
       }
     })();
 
-    // Live diagnostic — type __audio in DevTools to inspect:
-    //   __audio.state        → 'running' | 'suspended' | 'closed'
-    //   __audio.overall      → 0..1 mean level right now
-    //   __audio.bars         → 32-element Float32Array of per-bin levels
+    // Live diagnostic — type __audio in DevTools to inspect.
     window.__audio = {
-      get state()   { return audioCtx ? audioCtx.state : 'no-ctx'; },
-      get overall() { return audioOverall; },
+      get state()      { return audioCtx ? audioCtx.state : 'no-ctx'; },
+      get overall()    { return audioOverall; },
+      get multiplier() { return 1 + audioOverall * AUDIO_SPEED_GAIN; },
       bars: audioBars,
     };
+
+    // Audio-warped time: advances at 1× when silent, faster when loud.
+    // Each strand's phase reads from this instead of real elapsed seconds.
+    let audioTime = 0;
 
     // Per-noodle params: [speed, phase, lengthScale, mouseSensitivity]
     const noodleData = new Float32Array(N * 4);
@@ -700,6 +701,9 @@
         audioOverall = sum / AUDIO_BAR_COUNT;
       }
 
+      // Tick the warped clock — talking accelerates path traversal
+      audioTime += dt * (1 + audioOverall * AUDIO_SPEED_GAIN);
+
       // Mouse world position via ray-plane intersection
       _mouseNdc.set(mouseNdcX, mouseNdcY);
       _ray.setFromCamera(_mouseNdc, camera);
@@ -714,7 +718,7 @@
         const phase = noodleData[n * 4 + 1];
         const lenS  = noodleData[n * 4 + 2];
         const pathFrac = params.pathFraction * lenS;
-        const tStart = fract(elapsed * speed + phase);
+        const tStart = fract(audioTime * speed + phase);
         const samples = pathSamples[n];
         const oldSamples = blending ? oldPathSamples[n] : null;
 
@@ -774,20 +778,6 @@
           }
         }
 
-        // Audio nudge — gentle outward push, mixes RMS + a per-strand voice
-        // bin so different strands react to different frequencies.
-        if (audioActive && audioOverall > 0.001) {
-          const cLen = tmpCen.length();
-          if (cLen > 1e-3) {
-            const barIdx = 1 + (n * 7) % 14;
-            const mag = audioOverall * 0.6 + audioBars[barIdx] * 0.4;
-            const k = mag * AUDIO_NUDGE / cLen;
-            tmpForce.x += tmpCen.x * k;
-            tmpForce.y += tmpCen.y * k;
-            tmpForce.z += tmpCen.z * k;
-          }
-        }
-
         // Spring back + damping
         tmpForce.addScaledVector(tmpOff, -params.returnSpring);
         tmpForce.addScaledVector(tmpVel, -params.damping);
@@ -806,7 +796,7 @@
         const phase = noodleData[n * 4 + 1];
         const lenS  = noodleData[n * 4 + 2];
         const pathFrac = params.pathFraction * lenS;
-        const tStart = fract(elapsed * speed + phase);
+        const tStart = fract(audioTime * speed + phase);
         const samples = pathSamples[n];
         const oldSamples = blending ? oldPathSamples[n] : null;
         const ofX = offsets[n * 3], ofY = offsets[n * 3 + 1], ofZ = offsets[n * 3 + 2];
