@@ -1,7 +1,7 @@
 # three-noodles
 
-A WebGL reimplementation of the **FLUX / Aurora** noodle-flow splash effect —
-70 bioluminescent strands swirling around a parallax camera, repelled by the cursor.
+A WebGL noodle-flow splash effect — **80 bioluminescent strands** sliding
+along figure-eight (∞) paths under a parallax camera, repelled by the cursor.
 
 Inspired by an [Omma](https://omma.build/) preview that used Three.js WebGPU +
 TSL (GPU compute shaders). This version ports the same algorithm to plain
@@ -9,7 +9,7 @@ WebGL so it runs in every modern browser, no WebGPU required.
 
 ![Hero](screenshots/hero.png)
 
-Move the mouse near the title and the strands part to make room for it:
+Move the cursor over the centre crossing and the strands part around it:
 
 ![Interaction](screenshots/interaction.png)
 
@@ -32,8 +32,11 @@ No build step. Three.js is loaded from a CDN via an import map.
 
 Each frame, per noodle:
 
-1. **Sample** the noodle's pre-computed `CatmullRomCurve3` closed loop — only a
-   ~9 % slice is visible at any moment, and that slice slides along the loop.
+1. **Sample** the noodle's pre-computed `CatmullRomCurve3` closed loop. Each
+   strand follows a Gerono lemniscate (`x = a·sin(t), y = b·sin(t)·cos(t)`)
+   with small per-strand scale / centre / Z-wobble variation, so the swarm
+   collectively traces an ∞ shape. Only a ~9 % slice is visible at any moment
+   and that slice slides along the loop.
 2. **Compute centroid** = mean spine position + accumulated body offset.
 3. **Apply forces** to the centroid:
    - mouse repulsion (smoothstep falloff within `mouseRadius`)
@@ -67,17 +70,18 @@ keeps the highlights from clipping.
 
 | Param | Default | What it does |
 |---|---|---|
-| `noodleCount` | 70 | Number of strands |
+| `noodleCount` | 80 | Number of strands |
 | `tubeSegments` | 40 | Spine resolution per strand |
 | `radialSegments` | 8 | Sides around the tube |
 | `pathFraction` | 0.09 | Visible fraction of each closed loop |
 | `tubeRadius` | 0.45 | Tube thickness |
-| `mouseRadius` | 14 | Repulsion sphere radius around the cursor |
-| `mouseForce` | 75 | Centroid push strength |
-| `mouseBodyForce` | 3.5 | Per-spine-point push strength |
-| `separationRadius` | 5 | Neighbour-avoidance distance |
+| `cameraDistance` | 54 | Pulled back so both ∞ lobes are framed |
+| `mouseRadius` | 20 | Repulsion sphere radius around the cursor |
+| `mouseForce` | 140 | Centroid push strength |
+| `mouseBodyForce` | 5 | Per-spine-point push strength |
+| `separationRadius` | 4.5 | Neighbour-avoidance distance |
 | `returnSpring` / `damping` | 5 / 2.5 | Restoring force + decay |
-| `parallaxAmountX` / `Y` | 2.5 / 1.8 | Camera follow strength |
+| `parallaxAmountX` / `Y` | 4 / 2.8 | Camera follow strength |
 
 ## Differences from the original
 
@@ -86,9 +90,12 @@ keeps the highlights from clipping.
   frame.
 - **Material**: `MeshPhysicalMaterial` (WebGL) instead of
   `MeshPhysicalNodeMaterial` (WebGPU TSL). Identical clearcoat behaviour.
-- **Title**: a plain HTML `<h1>` instead of an extruded `TextGeometry` —
-  cheaper and pixel-sharp.
+- **Title**: original had a 3D extruded `FLUX` title via `TextGeometry`. This
+  version leaves only a small divider + tagline so the ∞ silhouette reads
+  cleanly.
+- **Paths**: original randomised an elliptical loop per noodle. This version
+  uses a lemniscate so the swarm forms a recognisable ∞.
 - **No GUI**: no lil-gui panel; tweak params inline.
 
-CPU cost at the default 70 × 40 × 8 settings is roughly 32 K vertex updates
+CPU cost at the default 80 × 40 × 8 settings is roughly 37 K vertex updates
 per frame — comfortable 60 fps on a 2020-era laptop.
