@@ -453,45 +453,49 @@
     }
 
     /* ─── Microphone-driven path perturbation ──────────────────────────── */
-    // Each strand reads one smoothed FFT bin and bends along its length via
-    // a low-frequency sinusoid scaled by that bin's amplitude. Bass shakes
-    // some strands, treble shakes others. Mic is requested on load — if the
-    // user denies (or there's no mic), the perturbation just stays at zero
-    // and everything else still works.
+    // Mic is requested immediately on load. Every frame the analyser is
+    // sampled into 32 smoothed bars; each strand bends along its length via
+    // a low-frequency sinusoid scaled by (overall level + per-strand bin).
     const AUDIO_BAR_COUNT   = 32;
-    const AUDIO_PERTURB     = 0.4;   // peak world-unit displacement
-    const AUDIO_NOISE_FLOOR = 0.08;  // suppress mic hiss
+    const AUDIO_PERTURB     = 2.0;   // peak world-unit displacement
+    const AUDIO_NOISE_FLOOR = 0.04;  // subtract from each bin to kill hiss
+    let audioCtx    = null;
     let analyser    = null;
     let freqData    = null;
     let audioActive = false;
+    let audioOverall = 0;  // mean of audioBars, drives the global reaction
     const audioBars = new Float32Array(AUDIO_BAR_COUNT);
 
     (async function initMic() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        console.warn('No mediaDevices API in this browser');
+        console.warn('[mic] mediaDevices API unavailable');
         return;
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
-        if (ctx.state === 'suspended') {
-          // Some browsers gate AudioContext on a user gesture. Resume on the
-          // first interaction so the analyser starts feeding the visualiser.
-          const resume = () => { ctx.resume().catch(() => {}); };
-          window.addEventListener('pointerdown', resume, { once: true });
-          window.addEventListener('keydown', resume, { once: true });
-        }
-        const src = ctx.createMediaStreamSource(stream);
-        analyser = ctx.createAnalyser();
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = audioCtx.createMediaStreamSource(stream);
+        analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
         analyser.smoothingTimeConstant = 0.55;
         src.connect(analyser);
         freqData    = new Uint8Array(analyser.frequencyBinCount);
         audioActive = true;
+        console.log('[mic] active, ctx state:', audioCtx.state);
       } catch (e) {
-        console.warn('Mic access denied or unavailable', e);
+        console.warn('[mic] denied or unavailable:', e);
       }
     })();
+
+    // Live diagnostic — type __audio in DevTools to inspect:
+    //   __audio.state        → 'running' | 'suspended' | 'closed'
+    //   __audio.overall      → 0..1 mean level right now
+    //   __audio.bars         → 32-element Float32Array of per-bin levels
+    window.__audio = {
+      get state()   { return audioCtx ? audioCtx.state : 'no-ctx'; },
+      get overall() { return audioOverall; },
+      bars: audioBars,
+    };
 
     // Per-noodle params: [speed, phase, lengthScale, mouseSensitivity]
     const noodleData = new Float32Array(N * 4);
@@ -672,17 +676,26 @@
       const blendT = shapeBlend * shapeBlend * (3 - 2 * shapeBlend);
       const blending = oldPathSamples !== null;
 
+      // Browsers gate AudioContext on a user gesture — keep nudging it.
+      // No-op while running; cheap.
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+
       // Sample microphone FFT into AUDIO_BAR_COUNT smoothed bins
       if (audioActive && freqData) {
         analyser.getByteFrequencyData(freqData);
         const binsPerBar = Math.max(1, Math.floor(freqData.length / AUDIO_BAR_COUNT));
+        let sum = 0;
         for (let b = 0; b < AUDIO_BAR_COUNT; b++) {
-          let sum = 0;
-          for (let i = 0; i < binsPerBar; i++) sum += freqData[b * binsPerBar + i];
-          let v = sum / (binsPerBar * 255);
+          let s = 0;
+          for (let i = 0; i < binsPerBar; i++) s += freqData[b * binsPerBar + i];
+          let v = s / (binsPerBar * 255);
           v = Math.max(0, v - AUDIO_NOISE_FLOOR);
           audioBars[b] += (v - audioBars[b]) * Math.min(dt * 18, 1);
+          sum += audioBars[b];
         }
+        audioOverall = sum / AUDIO_BAR_COUNT;
       }
 
       // Mouse world position via ray-plane intersection
@@ -803,15 +816,16 @@
             bz = oz + (bz - oz) * blendT;
           }
 
-          // Microphone-driven perturbation. One FFT bin per strand (not per
-          // spine point) — adjacent points reading neighbouring bins is what
-          // produced the jagged spikes. With one bin per strand the
-          // displacement varies along the spine via a single low-frequency
-          // sinusoid: a smooth ~one-cycle bend that breathes with the audio.
+          // Microphone-driven perturbation. Per-strand amplitude is a mix of
+          // (a) overall RMS so every strand reacts when you talk, and
+          // (b) one voice-range FFT bin (skipping DC + high bins where speech
+          //     has no energy) so different strands flavour to different
+          //     frequencies. Displacement varies along the spine via a single
+          //     low-frequency sinusoid — smooth bend, not jagged spikes.
           if (audioActive) {
-            const barIdx = Math.floor(n * 0.4) % AUDIO_BAR_COUNT;
-            const amp = audioBars[barIdx] * AUDIO_PERTURB;
-            if (amp > 0) {
+            const barIdx = 1 + (n * 7) % 14;  // useful bins: 1..14
+            const amp = (audioOverall * 0.6 + audioBars[barIdx] * 0.4) * AUDIO_PERTURB;
+            if (amp > 0.001) {
               const ang = (s / params.tubeSegments) * Math.PI * 2 + n * 1.3 + elapsed * 2;
               bx += Math.cos(ang) * amp;
               by += Math.sin(ang) * amp;
