@@ -325,9 +325,9 @@
     const lineSamples     = buildPathSamples('line');
     const infinitySamples = buildPathSamples('infinity');
     const AUDIO_SPEECH_THRESHOLD = 0.04;  // audioOverall above this = speaking
-    const AUDIO_HOLD_SECONDS     = 1.0;   // keep ∞ this long after last speech
+    const AUDIO_HOLD_SECONDS     = 0.5;   // keep ∞ this long after last speech
     const AUDIO_SHAPE_ATTACK     = 14;    // fast snap into ∞
-    const AUDIO_SHAPE_RELEASE    = 1.2;   // slow fade back to line
+    const AUDIO_SHAPE_RELEASE    = 14;    // …and just as fast back to line
     let audioShapeBlend = 0;
     let lastSpeechTime  = -1e9;
 
