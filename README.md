@@ -5,9 +5,10 @@ along parametric closed curves, repelled by the cursor, switchable between
 five path shapes, and reactive to your microphone (flow speed scales with
 audio level).
 
-Inspired by an [Omma](https://omma.build/) preview that used Three.js WebGPU +
-TSL (GPU compute shaders). This version ports the same algorithm to plain
-WebGL so it runs in every modern browser, no WebGPU required.
+Inspired by [this Omma preview](https://omma.build/8v3u6ygbu3s) — a
+Three.js WebGPU + TSL (GPU compute shaders) demo on
+[omma.build](https://omma.build/). This version ports the same algorithm
+to plain WebGL so it runs in every modern browser, no WebGPU required.
 
 ![Hero](screenshots/hero.png)
 
