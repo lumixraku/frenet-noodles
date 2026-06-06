@@ -117,6 +117,40 @@
     z-index: 2; pointer-events: none; opacity: 0.6;
   }
 
+  /* ── Shape picker ── */
+  .shape-list {
+    position: absolute; top: 160px; right: 48px;
+    z-index: 3; display: flex; flex-direction: column; gap: 4px;
+    animation: fadeIn 0.8s ease-out 0.9s both;
+  }
+  .shape-list-title {
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 10px; font-weight: 500; letter-spacing: 0.3em;
+    text-transform: uppercase; color: #4cffc080;
+    margin-bottom: 4px;
+  }
+  .shape-btn {
+    background: transparent;
+    border: 1px solid #00ffc820;
+    color: #aaeedd;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 11px; font-weight: 500; letter-spacing: 0.18em;
+    text-transform: uppercase;
+    padding: 8px 14px; cursor: pointer;
+    transition: all 0.25s ease;
+    text-align: right; min-width: 132px;
+  }
+  .shape-btn:hover {
+    border-color: #00ffc880; color: #ccffee;
+    background: #00ffc808;
+  }
+  .shape-btn.active {
+    background: #00ffc818;
+    border-color: #00ffc8;
+    color: #00ffc8;
+    box-shadow: 0 0 18px #00ffc830;
+  }
+
   @keyframes fadeInUp {
     from { opacity: 0; transform: translate(-50%, -45%); }
     to { opacity: 1; transform: translate(-50%, -50%); }
@@ -131,6 +165,8 @@
     .frame-tl { left: 16px; top: 16px; }
     .frame-br { right: 16px; bottom: 16px; }
     .h-rule { left: 24px; right: 24px; }
+    .shape-list { top: 130px; right: 16px; }
+    .shape-btn { font-size: 10px; min-width: 110px; padding: 6px 10px; }
   }
 </style>
 
@@ -158,6 +194,15 @@
     </nav>
 
     <div class="badge">WebGL</div>
+
+    <div class="shape-list">
+      <div class="shape-list-title">Shape</div>
+      <button class="shape-btn active" data-shape="infinity">Infinity</button>
+      <button class="shape-btn" data-shape="ellipse">Ellipses</button>
+      <button class="shape-btn" data-shape="torus">Torus knot</button>
+      <button class="shape-btn" data-shape="lissajous">Lissajous</button>
+      <button class="shape-btn" data-shape="rose">Rose</button>
+    </div>
 
     <div class="side-label-left"><span class="num">N&ordm; 002</span></div>
 
@@ -239,32 +284,125 @@
     const dir2 = new THREE.DirectionalLight(0x00ffcc, 0.5);
     dir2.position.set(-10, -4, 6); scene.add(dir2);
 
-    /* ─── Build per-noodle closed flight paths (lemniscate / ∞) ─────────── */
-    // Each noodle traces a figure-8 (Gerono lemniscate): x = a·sin(t),
-    // y = b·sin(t)·cos(t). One pass over t∈[0, 2π) walks the right lobe
-    // counterclockwise then the left lobe clockwise, meeting at the centre.
-    // Per-noodle scale/centre/Z-wobble give variety so they don't all stack.
-    function generateFlightPath() {
-      const points = [];
-      const numPoints = 24;
-      const scaleX  = 14 + Math.random() * 6;       // half-width of each lobe
-      const scaleY  = 7  + Math.random() * 4;       // half-height of each lobe
-      const cx      = (Math.random() - 0.5) * 3;
-      const cy      = (Math.random() - 0.5) * 2;
-      const cz      = (Math.random() - 0.5) * 12;   // depth spread between strands
-      const zAmp    = 1.5 + Math.random() * 3;
-      const zFreq   = 1 + Math.floor(Math.random() * 3); // 1, 2 or 3 z-bumps per cycle
-      const zPhase  = Math.random() * Math.PI * 2;
-      for (let i = 0; i < numPoints; i++) {
-        const t = (i / numPoints) * Math.PI * 2;
-        points.push(new THREE.Vector3(
-          scaleX * Math.sin(t) + cx,
-          scaleY * Math.sin(t) * Math.cos(t) + cy,
-          Math.sin(t * zFreq + zPhase) * zAmp + cz
-        ));
-      }
-      return new THREE.CatmullRomCurve3(points, true);
-    }
+    /* ─── Shape generators ──────────────────────────────────────────────── */
+    // Each entry returns a fresh closed CatmullRomCurve3 with per-noodle
+    // randomness baked into the control points. Adding a shape = adding one
+    // more entry here and one more button in the markup.
+    const SHAPES = {
+      // Figure-8 / ∞ — Gerono lemniscate: x = a·sin(t), y = b·sin(t)·cos(t)
+      infinity() {
+        const points = [];
+        const numPoints = 24;
+        const scaleX = 14 + Math.random() * 6;
+        const scaleY = 7  + Math.random() * 4;
+        const cx = (Math.random() - 0.5) * 3;
+        const cy = (Math.random() - 0.5) * 2;
+        const cz = (Math.random() - 0.5) * 12;
+        const zAmp = 1.5 + Math.random() * 3;
+        const zFreq = 1 + Math.floor(Math.random() * 3);
+        const zPhase = Math.random() * Math.PI * 2;
+        for (let i = 0; i < numPoints; i++) {
+          const t = (i / numPoints) * Math.PI * 2;
+          points.push(new THREE.Vector3(
+            scaleX * Math.sin(t) + cx,
+            scaleY * Math.sin(t) * Math.cos(t) + cy,
+            Math.sin(t * zFreq + zPhase) * zAmp + cz
+          ));
+        }
+        return new THREE.CatmullRomCurve3(points, true);
+      },
+
+      // Random orbital ellipses with jitter — the original Omma effect
+      ellipse() {
+        const points = [];
+        const n = 4 + Math.floor(Math.random() * 5);
+        const rx = 12 + Math.random() * 14;
+        const ry = 5  + Math.random() * 10;
+        const cx = (Math.random() - 0.5) * 8;
+        const cy = (Math.random() - 0.5) * 5;
+        const cz = -6 + Math.random() * 10;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          points.push(new THREE.Vector3(
+            Math.cos(a) * rx + cx + (Math.random() - 0.5) * 6,
+            Math.sin(a) * ry + cy + (Math.random() - 0.5) * 5,
+            Math.sin(a * 2) * 5 + cz
+          ));
+        }
+        return new THREE.CatmullRomCurve3(points, true);
+      },
+
+      // Torus knot: (R + r·cos(qt))·(cos(pt), sin(pt)), z = r·sin(qt).
+      // Coprime (p, q) — picks a random knot per strand for visual variety.
+      torus() {
+        const points = [];
+        const numPoints = 64;
+        const R = 11 + Math.random() * 4;
+        const r = 3.5 + Math.random() * 1.5;
+        const knots = [[2, 3], [3, 2], [3, 4], [5, 2]];
+        const [p, q] = knots[Math.floor(Math.random() * knots.length)];
+        const cx = (Math.random() - 0.5) * 2;
+        const cy = (Math.random() - 0.5) * 2;
+        const cz = (Math.random() - 0.5) * 4;
+        for (let i = 0; i < numPoints; i++) {
+          const t = (i / numPoints) * Math.PI * 2;
+          const a = R + r * Math.cos(q * t);
+          points.push(new THREE.Vector3(
+            a * Math.cos(p * t) + cx,
+            a * Math.sin(p * t) + cy,
+            r * Math.sin(q * t) + cz
+          ));
+        }
+        return new THREE.CatmullRomCurve3(points, true);
+      },
+
+      // 3D Lissajous: each axis sin(integer·t + φ). Closed for integer ratios.
+      lissajous() {
+        const points = [];
+        const numPoints = 48;
+        const A = 14 + Math.random() * 4;
+        const ax = 2 + Math.floor(Math.random() * 2);
+        const ay = 3 + Math.floor(Math.random() * 2);
+        const az = 1 + Math.floor(Math.random() * 2);
+        const phiY = Math.random() * Math.PI * 2;
+        const phiZ = Math.random() * Math.PI * 2;
+        const cx = (Math.random() - 0.5) * 3;
+        const cy = (Math.random() - 0.5) * 3;
+        const cz = (Math.random() - 0.5) * 6;
+        for (let i = 0; i < numPoints; i++) {
+          const t = (i / numPoints) * Math.PI * 2;
+          points.push(new THREE.Vector3(
+            A       * Math.sin(ax * t)        + cx,
+            A * 0.7 * Math.sin(ay * t + phiY) + cy,
+            A * 0.4 * Math.sin(az * t + phiZ) + cz
+          ));
+        }
+        return new THREE.CatmullRomCurve3(points, true);
+      },
+
+      // Rose curve: r = R·cos(k·θ). Odd k → k petals, traced twice over [0, 2π].
+      rose() {
+        const points = [];
+        const numPoints = 64;
+        const k = [3, 5][Math.floor(Math.random() * 2)];
+        const R = 13 + Math.random() * 4;
+        const cx = (Math.random() - 0.5) * 2;
+        const cy = (Math.random() - 0.5) * 2;
+        const cz = (Math.random() - 0.5) * 6;
+        const zAmp = 1 + Math.random() * 2;
+        const zPhase = Math.random() * Math.PI * 2;
+        for (let i = 0; i < numPoints; i++) {
+          const t = (i / numPoints) * Math.PI * 2;
+          const r = R * Math.cos(k * t);
+          points.push(new THREE.Vector3(
+            r * Math.cos(t) + cx,
+            r * Math.sin(t) + cy,
+            Math.sin(t * 2 + zPhase) * zAmp + cz
+          ));
+        }
+        return new THREE.CatmullRomCurve3(points, true);
+      },
+    };
 
     const N = params.noodleCount;
     const SP = params.tubeSegments + 1;            // spine points per noodle
@@ -273,18 +411,44 @@
     const TOTAL_V = N * VN;
     const TOTAL_TRI = N * params.tubeSegments * params.radialSegments * 2;
 
-    const paths = Array.from({ length: N }, generateFlightPath);
-
-    // Pre-sample each path at high resolution. Frame-time work is just a lerp.
-    const pathSamples = new Array(N);
-    for (let n = 0; n < N; n++) {
-      const arr = new Float32Array(params.pathSamples * 3);
+    /* Sample all N noodle paths for the given shape into Float32Arrays. */
+    function buildPathSamples(shapeName) {
+      const gen = SHAPES[shapeName];
+      const out = new Array(N);
       const v = new THREE.Vector3();
-      for (let s = 0; s < params.pathSamples; s++) {
-        paths[n].getPointAt(s / params.pathSamples, v);
-        arr[s * 3] = v.x; arr[s * 3 + 1] = v.y; arr[s * 3 + 2] = v.z;
+      for (let n = 0; n < N; n++) {
+        const path = gen();
+        const arr = new Float32Array(params.pathSamples * 3);
+        for (let s = 0; s < params.pathSamples; s++) {
+          path.getPointAt(s / params.pathSamples, v);
+          arr[s * 3] = v.x; arr[s * 3 + 1] = v.y; arr[s * 3 + 2] = v.z;
+        }
+        out[n] = arr;
       }
-      pathSamples[n] = arr;
+      return out;
+    }
+
+    /* Shape state — `setShape` swaps current → old and the per-frame spine
+       sampler smooths old → new over SHAPE_BLEND_DURATION seconds. */
+    let currentShape = 'infinity';
+    let pathSamples = buildPathSamples(currentShape);
+    let oldPathSamples = null;
+    let shapeBlend = 1;
+    const SHAPE_BLEND_DURATION = 0.7;
+
+    function setShape(name) {
+      if (name === currentShape || !SHAPES[name]) return;
+      oldPathSamples = pathSamples;
+      pathSamples = buildPathSamples(name);
+      shapeBlend = 0;
+      currentShape = name;
+      for (const btn of document.querySelectorAll('.shape-btn')) {
+        btn.classList.toggle('active', btn.dataset.shape === name);
+      }
+    }
+
+    for (const btn of document.querySelectorAll('.shape-btn')) {
+      btn.addEventListener('click', () => setShape(btn.dataset.shape));
     }
 
     // Per-noodle params: [speed, phase, lengthScale, mouseSensitivity]
@@ -458,6 +622,14 @@
       prevTime = now;
       const elapsed = now / 1000;
 
+      // Advance the shape-morph blend (smoothstepped 0 → 1)
+      if (shapeBlend < 1) {
+        shapeBlend = Math.min(shapeBlend + dt / SHAPE_BLEND_DURATION, 1);
+        if (shapeBlend >= 1) oldPathSamples = null;
+      }
+      const blendT = shapeBlend * shapeBlend * (3 - 2 * shapeBlend);
+      const blending = oldPathSamples !== null;
+
       // Mouse world position via ray-plane intersection
       _mouseNdc.set(mouseNdcX, mouseNdcY);
       _ray.setFromCamera(_mouseNdc, camera);
@@ -474,6 +646,7 @@
         const pathFrac = params.pathFraction * lenS;
         const tStart = fract(elapsed * speed + phase);
         const samples = pathSamples[n];
+        const oldSamples = blending ? oldPathSamples[n] : null;
 
         let cx = 0, cy = 0, cz = 0;
         for (let s = 0; s < SP; s++) {
@@ -483,9 +656,17 @@
           const sFrac = sF - sI;
           const i0 = (sI % params.pathSamples) * 3;
           const i1 = ((sI + 1) % params.pathSamples) * 3;
-          const x = samples[i0]     + (samples[i1]     - samples[i0])     * sFrac;
-          const y = samples[i0 + 1] + (samples[i1 + 1] - samples[i0 + 1]) * sFrac;
-          const z = samples[i0 + 2] + (samples[i1 + 2] - samples[i0 + 2]) * sFrac;
+          let x = samples[i0]     + (samples[i1]     - samples[i0])     * sFrac;
+          let y = samples[i0 + 1] + (samples[i1 + 1] - samples[i0 + 1]) * sFrac;
+          let z = samples[i0 + 2] + (samples[i1 + 2] - samples[i0 + 2]) * sFrac;
+          if (oldSamples) {
+            const ox = oldSamples[i0]     + (oldSamples[i1]     - oldSamples[i0])     * sFrac;
+            const oy = oldSamples[i0 + 1] + (oldSamples[i1 + 1] - oldSamples[i0 + 1]) * sFrac;
+            const oz = oldSamples[i0 + 2] + (oldSamples[i1 + 2] - oldSamples[i0 + 2]) * sFrac;
+            x = ox + (x - ox) * blendT;
+            y = oy + (y - oy) * blendT;
+            z = oz + (z - oz) * blendT;
+          }
           cx += x; cy += y; cz += z;
         }
         cx /= SP; cy /= SP; cz /= SP;
@@ -543,6 +724,7 @@
         const pathFrac = params.pathFraction * lenS;
         const tStart = fract(elapsed * speed + phase);
         const samples = pathSamples[n];
+        const oldSamples = blending ? oldPathSamples[n] : null;
         const ofX = offsets[n * 3], ofY = offsets[n * 3 + 1], ofZ = offsets[n * 3 + 2];
 
         // Build spine (with centroid offset + per-segment mouse body push)
@@ -554,9 +736,20 @@
           const i0 = (sI % params.pathSamples) * 3;
           const i1 = ((sI + 1) % params.pathSamples) * 3;
 
-          const x = samples[i0]     + (samples[i1]     - samples[i0])     * sFrac + ofX;
-          const y = samples[i0 + 1] + (samples[i1 + 1] - samples[i0 + 1]) * sFrac + ofY;
-          const z = samples[i0 + 2] + (samples[i1 + 2] - samples[i0 + 2]) * sFrac + ofZ;
+          let bx = samples[i0]     + (samples[i1]     - samples[i0])     * sFrac;
+          let by = samples[i0 + 1] + (samples[i1 + 1] - samples[i0 + 1]) * sFrac;
+          let bz = samples[i0 + 2] + (samples[i1 + 2] - samples[i0 + 2]) * sFrac;
+          if (oldSamples) {
+            const ox = oldSamples[i0]     + (oldSamples[i1]     - oldSamples[i0])     * sFrac;
+            const oy = oldSamples[i0 + 1] + (oldSamples[i1 + 1] - oldSamples[i0 + 1]) * sFrac;
+            const oz = oldSamples[i0 + 2] + (oldSamples[i1 + 2] - oldSamples[i0 + 2]) * sFrac;
+            bx = ox + (bx - ox) * blendT;
+            by = oy + (by - oy) * blendT;
+            bz = oz + (bz - oz) * blendT;
+          }
+          const x = bx + ofX;
+          const y = by + ofY;
+          const z = bz + ofZ;
 
           // Per-spine mouse push (decaying, like original computeFrames does)
           tmpAcc.set(x - mouseWorld.x, y - mouseWorld.y, z - mouseWorld.z);

@@ -1,7 +1,8 @@
 # three-noodles
 
 A WebGL noodle-flow splash effect — **80 bioluminescent strands** sliding
-along figure-eight (∞) paths under a parallax camera, repelled by the cursor.
+along parametric closed curves, repelled by the cursor, with a runtime
+shape picker on the right.
 
 Inspired by an [Omma](https://omma.build/) preview that used Three.js WebGPU +
 TSL (GPU compute shaders). This version ports the same algorithm to plain
@@ -12,6 +13,18 @@ WebGL so it runs in every modern browser, no WebGPU required.
 Move the cursor over the centre crossing and the strands part around it:
 
 ![Interaction](screenshots/interaction.png)
+
+## Shapes
+
+Click any entry in the right-side **Shape** panel — strands smoothly morph
+into the new path over ~0.7 s.
+
+| | | |
+|---|---|---|
+| **Infinity** (Gerono lemniscate) | **Ellipses** (random orbits) | **Torus knot** (random p,q) |
+| ![Infinity](screenshots/shape-infinity.png) | ![Ellipses](screenshots/shape-ellipses.png) | ![Torus knot](screenshots/shape-torus.png) |
+| **Lissajous** (integer ratios) | **Rose** (k=3 or 5) | |
+| ![Lissajous](screenshots/shape-lissajous.png) | ![Rose](screenshots/shape-rose.png) | |
 
 ## Running
 
@@ -32,11 +45,12 @@ No build step. Three.js is loaded from a CDN via an import map.
 
 Each frame, per noodle:
 
-1. **Sample** the noodle's pre-computed `CatmullRomCurve3` closed loop. Each
-   strand follows a Gerono lemniscate (`x = a·sin(t), y = b·sin(t)·cos(t)`)
-   with small per-strand scale / centre / Z-wobble variation, so the swarm
-   collectively traces an ∞ shape. Only a ~9 % slice is visible at any moment
-   and that slice slides along the loop.
+1. **Sample** the noodle's pre-computed `CatmullRomCurve3` closed loop. Path
+   shape is interchangeable — `SHAPES.infinity()`, `SHAPES.torus()` etc. each
+   build the control points for a closed curve with per-strand scale / centre
+   variation. The runtime keeps two sample buffers (old + new) during a shape
+   change and lerps between them with smoothstep over 0.7 s. Only a ~9 % slice
+   of each loop is visible at any moment and that slice slides along the loop.
 2. **Compute centroid** = mean spine position + accumulated body offset.
 3. **Apply forces** to the centroid:
    - mouse repulsion (smoothstep falloff within `mouseRadius`)
