@@ -72,6 +72,48 @@ supported).
 
 No build step. Three.js is loaded from a CDN via an import map.
 
+## Key techniques
+
+A few ideas do the heavy lifting:
+
+**Spine + radial sweep — that's a tube.**
+Each strand is a *spine* (centerline) of 41 sampled 3D points. At each
+spine point we lay 9 radial vertices in a ring, then stitch consecutive
+rings into a tube. Every physics force acts on the spine; the surface
+mesh follows for free.
+
+**Parallel-transport frames, not textbook Frenet.**
+To place those radial rings perpendicular to the spine you need a local
+2D basis `(N, B)` at every point. Classical Frenet defines them from
+curvature, which explodes on straight sections and flips 180° when the
+curve switches its sense of bending — visible as a hard twist in the
+tube. The pipeline uses parallel transport instead: seed `(N, B)` at the
+head with Frisvad's branchless orthonormal-basis formula, then for every
+next point project the previous `N` onto the new tangent plane. No
+flips, no singularities, smooth tubes always.
+
+**Closed `CatmullRomCurve3` as the path source.**
+Each shape generator drops a handful of control points (24 for ∞, 64
+for a torus knot, etc.) into a closed Catmull–Rom curve. We sample 320
+points per curve once at startup and store them as `Float32Array`s.
+Per-frame work along a path is a single linear interpolation between
+two stored samples — cheap. Swapping shapes = swapping arrays.
+
+**Force pipeline borrowed from soft-body physics.**
+The cursor interactivity is a tiny spring-mass system per strand:
+mouse repulsion + neighbour separation + spring-back-to-zero + velocity
+damping, integrated forward each frame. The mouse push has two tiers —
+a strong force on the strand's centroid (whole noodle drifts) and a
+weaker, decaying force on each individual spine point (the local dent
+you see right under the cursor).
+
+**FFT envelope follower for audio.**
+Mic stream → `AnalyserNode` → 32 smoothed frequency bins → mean level.
+That noisy mean is fed into a warped clock used for path traversal so
+flow speed scales with audio level (1× when silent, ~3× at normal
+speech, ~6× yelling). Path geometry never changes — only velocity along
+the path reacts.
+
 ## What it does
 
 Each frame, per noodle:
