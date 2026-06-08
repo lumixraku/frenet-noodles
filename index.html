@@ -324,7 +324,7 @@
        slowly back. Brief pauses between syllables don't cause flickering. */
     const lineSamples     = buildPathSamples('line');
     const infinitySamples = buildPathSamples('infinity');
-    const AUDIO_SPEECH_THRESHOLD = 0.04;  // audioOverall above this = speaking
+    const AUDIO_PROXIMITY_THRESHOLD = 0.12;  // time-domain RMS: only nearby sound triggers ∞
     const AUDIO_HOLD_SECONDS     = 0.5;   // keep ∞ this long after last speech
     const AUDIO_SHAPE_ATTACK     = 14;    // fast snap into ∞
     const AUDIO_SHAPE_RELEASE    = 14;    // …and just as fast back to line
@@ -342,8 +342,10 @@
     let audioCtx    = null;
     let analyser    = null;
     let freqData    = null;
+    let timeData    = null;
     let audioActive = false;
-    let audioOverall = 0;  // mean of audioBars, drives the global reaction
+    let audioOverall = 0;  // mean of audioBars, drives the speed multiplier
+    let audioRMS     = 0;  // time-domain RMS, drives the proximity shape switch
     const audioBars = new Float32Array(AUDIO_BAR_COUNT);
 
     (async function initMic() {
@@ -360,6 +362,7 @@
         analyser.smoothingTimeConstant = 0.55;
         src.connect(analyser);
         freqData    = new Uint8Array(analyser.frequencyBinCount);
+        timeData    = new Uint8Array(analyser.fftSize);
         audioActive = true;
         console.log('[mic] active, ctx state:', audioCtx.state);
       } catch (e) {
@@ -371,6 +374,7 @@
     window.__audio = {
       get state()      { return audioCtx ? audioCtx.state : 'no-ctx'; },
       get overall()    { return audioOverall; },
+      get rms()        { return audioRMS; },
       get multiplier() { return 1 + audioOverall * AUDIO_SPEED_GAIN; },
       get shapeBlend() { return audioShapeBlend; },
       bars: audioBars,
@@ -556,7 +560,7 @@
       // for AUDIO_HOLD_SECONDS after the last speech sample. Asymmetric
       // rates: fast pull toward 1 when speaking, slow drift back to 0 when
       // the hold expires.
-      if (audioActive && audioOverall > AUDIO_SPEECH_THRESHOLD) {
+      if (audioActive && audioRMS > AUDIO_PROXIMITY_THRESHOLD) {
         lastSpeechTime = elapsed;
       }
       const targetBlend = (elapsed - lastSpeechTime) < AUDIO_HOLD_SECONDS ? 1 : 0;
@@ -584,8 +588,18 @@
           audioBars[b] += (v - audioBars[b]) * Math.min(dt * 18, 1);
           sum += audioBars[b];
         }
-        audioOverall = sum / AUDIO_BAR_COUNT;
-      }
+          audioOverall = sum / AUDIO_BAR_COUNT;
+
+          // Time-domain RMS — only nearby sounds have high amplitude
+          analyser.getByteTimeDomainData(timeData);
+          let sqSum = 0;
+          for (let i = 0; i < timeData.length; i++) {
+            const v = (timeData[i] - 128) / 128;
+            sqSum += v * v;
+          }
+          const rawRMS = Math.sqrt(sqSum / timeData.length);
+          audioRMS += (rawRMS - audioRMS) * Math.min(dt * 18, 1);
+        }
 
       // Tick the warped clock — talking accelerates path traversal
       audioTime += dt * (1 + audioOverall * AUDIO_SPEED_GAIN);
